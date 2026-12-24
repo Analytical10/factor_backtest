@@ -5,7 +5,7 @@ from unittest.mock import patch
 import engine
 import run
 from factors.daily import close_return
-from factors.intraday import minute_dispersion
+from factors.intraday import all_support, minute_dispersion
 
 
 class EntryTests(unittest.TestCase):
@@ -30,6 +30,14 @@ class EntryTests(unittest.TestCase):
         backtest.assert_called_once_with(
             minute_dispersion, "2026-01-05", "2026-02-02",
             name="分钟成交量标准差 / 日内总量", minute=True, details=True, neutralize=False,
+        )
+
+    @patch("run.run")
+    def test_all_support_neutralized(self, backtest):
+        run.main(["ALL_SUPPORT", "--neutralize"])
+        backtest.assert_called_once_with(
+            all_support, run.START_DATE, run.END_DATE, name="全分钟净支撑量",
+            minute=True, extra=("float_mv",), details=False, neutralize=True,
         )
 
     @patch("run.run")

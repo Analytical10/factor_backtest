@@ -87,7 +87,7 @@ def read_day(path, day):
     return frame
 
 
-def daily(days, root=BASIC, raw=False):
+def daily(days, root=BASIC, raw=False, *, keep_zero_volume=False):
     fields = {**ADJUSTED, "volume": "S_DQ_VOLUME", "amount": "S_DQ_AMOUNT"}
     rows = {k: [] for k in [*fields, "present", "st", "halt"]}
     if raw:
@@ -111,6 +111,9 @@ def daily(days, root=BASIC, raw=False):
         frame = pd.concat(values, axis=1).T.set_axis(days)
         if key in ("st", "halt", "present"):
             result[key] = frame.eq(True)
+        elif key == "volume" and keep_zero_volume:
+            # 换手率保留明确记录的零成交，缺测仍为空。入池与结算另要求正成交。
+            result[key] = frame.where(np.isfinite(frame) & frame.ge(0))
         else:
             result[key] = frame.where(np.isfinite(frame) & frame.gt(0))
     check_axes(result["open"], *result.values())
@@ -179,8 +182,20 @@ def screen(members, quotes, tags):
     return eligible, audit
 
 
-def load_market(days, signals, root=BASIC, raw=False):
-    q = daily(days, root, raw)
+def csi800_return(root, days):
+    path = Path(root) / "index_eod_price/data_by_id/000906.SH.pickle"
+    index = pd.read_pickle(path)
+    index.index = pd.to_datetime(index.index)
+    check_axes(index)
+    if index.index.hasnans or len(days.difference(index.index)):
+        raise ValueError("中证 800 指数行情缺少交易日或日期无效")
+    quotes = index.loc[days, ["cp", "pcp"]].astype(float)
+    quotes = quotes.where(np.isfinite(quotes) & quotes.gt(0))
+    return quotes["cp"] / quotes["pcp"] - 1
+
+
+def load_market(days, signals, root=BASIC, raw=False, *, extra=()):
+    q = daily(days, root, raw or "raw_close" in extra, keep_zero_volume="float_mv" in extra)
     now = {k: v.loc[signals] for k, v in q.items()}
     hs, zz = (table(root, name + "成分总表", signals, True) for name in ("hs300", "zz500"))
     members, audit = membership(hs, zz, now["present"])
@@ -196,4 +211,11 @@ def load_market(days, signals, root=BASIC, raw=False):
     eligible, exclusions = screen(members, now, tags)
     tradable_open = q["open"].where(~halt & q["volume"].gt(0))
     history = {k: v.loc[:signals[-1]] for k, v in q.items() if k not in ("present", "st", "halt")}
+    dates, codes = history["close"].axes
+    for name in ("total_mv", "float_mv"):
+        if name in extra:
+            mv = table(root, name, dates).reindex(index=dates, columns=codes).astype(float)
+            history[name] = mv.where(np.isfinite(mv) & mv.gt(0))
+    if "csi800_return" in extra:
+        history["csi800_return"] = csi800_return(root, dates)
     return history, eligible, tradable_open, audit.join(exclusions)

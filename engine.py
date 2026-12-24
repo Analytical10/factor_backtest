@@ -21,7 +21,10 @@ def calculate(func, history, eligible, prices, audit, minute=False, source=MINUT
             quality[key+"不符"] = (paired & observed.sub(expected).abs().gt(tol)).sum(axis=1)
         quality["入池缺分钟"] = (eligible & stats["volume_sum"].loc[eligible.index].isna()).sum(axis=1)
         audit = audit.join(quality)
-    check_axes(data["close"], *data.values())
+    # 指数是所有股票共用的一条日收益率序列，只校验日期轴。
+    if "csi800_return" in data and not days.equals(data["csi800_return"].index):
+        raise ValueError("中证 800 指数日期未对齐")
+    check_axes(data["close"], *(v for k, v in data.items() if k != "csi800_return"))
     factor = func(data)
     check_axes(data["close"], factor)
     score = factor.loc[eligible.index]
@@ -55,13 +58,20 @@ def report(result, name, directory, plot=True, details=False):
 
 
 def run(func, start, end, *, name=None, warmup=0, minute=False, raw=False,
-        root=BASIC, source=MINUTES, plot=True, details=False,
+        root=BASIC, source=MINUTES, plot=True, details=False, extra=(),
         neutralize=False, industry_file=INDUSTRY):
     if not isinstance(neutralize, bool):
         raise TypeError("neutralize 请传入 True 或 False")
     days, signals = calendar(root, start, end, warmup)
-    history, eligible, prices, audit = load_market(days, signals, root, raw)
-    result = calculate(func, history, eligible, prices, audit, minute, source,
+    market = load_market(days, signals, root, raw, extra=extra)
+    return run_prepared(func, market, name=name, minute=minute, root=root, source=source,
+                        plot=plot, details=details, neutralize=neutralize, industry_file=industry_file)
+
+
+def run_prepared(func, market, *, name=None, minute=False, root=BASIC, source=MINUTES,
+                 plot=True, details=False, neutralize=False, industry_file=INDUSTRY):
+    """复用同一批行情和筛选结果，逐个因子评价并独立保存。"""
+    result = calculate(func, *market, minute=minute, source=source,
                        neutralize=neutralize, root=root, industry_file=industry_file)
     title = name or func.__name__
     if neutralize:

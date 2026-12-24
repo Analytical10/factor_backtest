@@ -5,7 +5,7 @@
 ## 因子回测约定
 
 - 日线和分钟因子统一从 **2019-01-02** 开始，最后一个信号日以本地分钟文件的最新交易日为准，当前为 **2026-03-12**（`20260312.parquet`）。起止日都包含在内，共 1,742 个信号日。即使日线更新到更晚，也不单独延长日线因子的研究区间。
-- 下次回测先核对 `MIN_DATA` 中最新的 `YYYYMMDD.parquet` 文件和必需行情、成分及标签的覆盖情况。分钟数据更新后，两个因子一起调整截止日。命令行默认日期固定在本次区间，日线回测无需读取分钟文件。
+- 下次回测先核对 `MIN_DATA` 中最新的 `YYYYMMDD.parquet` 文件和必需行情、成分及标签的覆盖情况。分钟数据更新后，统一调整截止日。命令行默认日期固定在本次区间，日线回测无需读取分钟文件。
 - 以上日期只限定信号日。复权收盘价一日收益向前预热 1 个交易日，分钟成交量离散度无需预热。T 日收盘形成信号，T+1 开盘买入。为结算持有 1 至 20 日的收益，可继续读取截止日之后最多 21 个交易日的日线，后续价格不参与因子计算。
 
 ## 快速运行
@@ -15,6 +15,8 @@
 ```powershell
 Set-Location D:\Users\vm200\Desktop\factor_backtest
 $py = "$HOME\miniforge3\envs\quant_env\python.exe"
+& $py run.py                     # 跑 run.py 中 FACTOR_NAMES 选定的因子
+& $py run.py SIZE REV20 BETA60   # 临时只跑三个，按列出的顺序执行
 & $py run.py daily  --start 2019-01-02 --end 2026-03-12
 & $py run.py minute --start 2019-01-02 --end 2026-03-12
 & $py -m unittest -v
@@ -35,13 +37,29 @@ $env:MIN_DATA = "$HOME\Desktop\min_data\min_data_by_l2"
 | cumulative_excess.png | 实际卖出日，十组 1 日超额收益算术累加，以百分比显示 |
 | mean_rank_ic.png | 持有周期曲线 IC(1,h)，h 取 1 至 20 个交易日。各期限单独计算每日 Rank IC 的算术均值，列出均值和有效天数。缺少有效样本的期限留空 |
 
+## 选择量价基准因子
+
+编辑 `run.py` 顶部的 `FACTOR_NAMES`，例如 `["TURN20"]` 或 `["REV20", "VOL20"]`。命令行指定因子名时覆盖列表，名称不区分大小写。旧示例仍可用 `daily` 和 `minute` 运行。空列表、未知名称和重复名称会在读取行情前报错。
+
+默认只跑以下六个原始因子。批量运行时共享日线行情，按所选因子的最长预热期向前读取，仅加载需要的额外字段。P 为复权收盘价，r 为个股复权日收益率。偏移和滚动窗口按完整交易日历计算，窗口不足时保留缺失。
+
+| 名称 | 计算方法 | 预热交易日数 |
+| --- | --- | ---: |
+| SIZE | 当日正总市值 total_mv 的自然对数 | 0 |
+| REV20 | 1 − P[t] / P[t−20] | 20 |
+| MOM250 | P[t−20] / P[t−250] − 1 | 250 |
+| VOL20 | 最近 20 个 r 的样本标准差，不年化 | 20 |
+| TURN20 | 最近 20 日换手率均值。每日用成交量（手）× 100 × 未复权收盘价 / (float_mv（万元）× 10000)，明确记录的零成交计零，缺测留空 | 19 |
+| BETA60 | 最近 60 日 r 与中证 800 日收益率 m 的样本协方差除以 m 的样本方差。m 取 `index_eod_price/data_by_id/000906.SH.pickle` 的 cp / pcp − 1，方差为零时缺失 | 60 |
+
 ## 可选的因子中性化
 
-在原有命令后加 `--neutralize`，对一个因子同时做市值和行业中性化。每次仍在 `results/函数名/运行时间/` 下生成原来的三张图。图内标明中性化方式。只有加 `--details` 才会额外保存 CSV。
+在原有命令后加 `--neutralize`，对所选因子同时做市值和行业中性化。SIZE 与回归中的对数总市值相同，残差为零，启用此选项时须从列表中移除 SIZE。每个因子仍在 `results/函数名/运行时间/` 下生成三张图。图内标明中性化方式。只有加 `--details` 才会额外保存 CSV。
 
 ```powershell
 & $py run.py daily  --neutralize
 & $py run.py minute --neutralize
+& $py run.py ALL_SUPPORT --neutralize  # 全分钟净支撑量，单日信号
 ```
 
 不加 `--neutralize` 时直接评测原始因子。在 Python 中使用 `run(..., neutralize=True)` 启用联合中性化，默认值为 `False`。
@@ -80,6 +98,7 @@ print(r.audit[["并集", "匹配", "入池", "有效因子"]])
 
 - `close_return` 使用复权收盘价之比减一，预热 1 日。
 - `minute_dispersion` 使用当日 241 条分钟成交股数的样本标准差除以总成交股数，分母非正时缺失。两项都用分钟数据计算，含集合竞价和零成交分钟。
+- `all_support`（命令行 `ALL_SUPPORT`）用当日 241 条分钟收盘价的算术均值划分成交量，含 09:25 集合竞价和零成交分钟。低于均价的成交股数减去高于均价的成交股数，得到 `support_volume`。价差绝对值不超过 1e-10 元时记零。流通股本（股）为 `float_mv × 10000 / minute_close`，其中 `minute_close` 是末分钟未复权收盘价。净支撑股数除以流通股本得到单日因子，不平滑，无需预热。Python 调用需传 `minute=True, extra=("float_mv",)`。加 `--neutralize` 后用当日行业和对数总市值回归残差评测，图保存在 `results/all_support/运行时间/`。
 - 返回对象中，默认的 `factor` 是筛选前的目标日因子，启用中性化时为池内残差，`r.factor.where(r.eligible)` 可取得入池值。`groups` 为整数 1 至 10 或空，`excess` 为逐日分组超额收益，`audit` 保留全部信号日。收益均用小数。
 - `holding_ic` 按信号日存放 1 至 20 日的 Rank IC。原有 `ic` 和 `ic.csv` 仍保留 1、5、20 日三列。`returns[n]` 也只保留这三个期限的未来收益矩阵，未套用入池条件。
 
@@ -91,7 +110,7 @@ print(r.audit[["并集", "匹配", "入池", "有效因子"]])
 | --- | --- | --- |
 | stock_adj_price | 2010-01-04 至 2026-07-06，4006 日 | open、high、low、close、preclose 为复权开、高、低、收、前收，adj_factor 为复权系数。volume 为 S_DQ_VOLUME（手），amount 为 S_DQ_AMOUNT（千元） |
 | stock_eod_price | 2013-01-04 至 2026-07-06，3277 日 | raw_close 为 S_DQ_CLOSE（元） |
-| min_data_by_l2 | 2017-01-03 至 2026-03-12，2229 日 | ts、symbol、Close、Volume（股）、Turnover（元）生成 volume_std、volume_sum、amount_sum |
+| min_data_by_l2 | 2017-01-03 至 2026-03-12，2229 日 | ts、symbol、Close、Volume（股）、Turnover（元）生成 volume_std、volume_sum、amount_sum、support_volume、minute_close |
 | hs300成分总表、zz500成分总表 | 2013-01-04 至 2026-06-30 | 日期在列，逐日去空去重取并集 |
 | return_limit_table、suspension_table | 2006-01-04 至 2026-06-29 | 1 / -1 为涨停 / 跌停，停牌表 1 为停牌 |
 | st_query、sec_new_stock_table365 | 2006-01-04 至 2026-06-30 | 1 表示 ST 或次新 |

@@ -12,6 +12,7 @@ from config import CACHE
 from evaluation import assign_groups, evaluate
 from market import ADJUSTED, FLAGS, calendar, daily, flags, load_market, membership, read_day, screen
 from minute import GRID, aggregate, daily_stats, load_minutes
+from factors.intraday import all_support
 from run import close_return, minute_dispersion
 
 
@@ -173,6 +174,31 @@ class MinuteTests(unittest.TestCase):
         self.frame = pd.DataFrame({"symbol": "000001.SZ", "ts": self.day+pd.to_timedelta(GRID, unit="m"),
                                    "Volume": self.v, "Close": 10., "Turnover": self.v*10})
 
+    def test_all_support(self):
+        # 集合竞价低于均价，末分钟高于均价，余下成交均在均价。
+        base = self.frame.copy()
+        base.loc[[0, 240], "Close"] = [9., 11.]
+        inverse = base.assign(symbol="000002.SZ", Close=20 - base.Close)
+        flat = self.frame.assign(symbol="000003.SZ")
+        data = pd.concat([base, inverse, flat]).sample(frac=1, random_state=8)
+        stats = aggregate(pa.Table.from_pandas(data), self.day).sort_index()
+        self.assertEqual(stats.support_volume.tolist(), [1900., -1900., 0.])
+        self.assertEqual(stats.minute_close.tolist(), [11., 9., 10.])
+        stats["float_mv"] = [110., 90., 100.]
+        np.testing.assert_allclose(all_support(stats), [.019, -.019, 0.])
+        stats["float_mv"] = [np.nan, 0., -1.]
+        self.assertTrue(all_support(stats).isna().all())
+
+    def test_all_support_includes_zero_volume_prices(self):
+        # 零成交分钟的价格拉高均值，其余所有成交都低于均价。
+        base = self.frame.copy()
+        base.loc[238, "Close"] = 11.
+        stats = aggregate(pa.Table.from_pandas(base), self.day)
+        self.assertEqual(stats.support_volume.item(), self.v.sum())
+        base.loc[238, "Close"] = 10. + 1e-9
+        stats = aggregate(pa.Table.from_pandas(base), self.day)
+        self.assertEqual(stats.support_volume.item(), 0.)
+
     def test_grid_errors_isolated_by_stock(self):
         base = self.frame
         pieces = [base, base.iloc[1:], pd.concat([base, base.iloc[:1]]),
@@ -202,6 +228,8 @@ class MinuteTests(unittest.TestCase):
             data, audit = load_minutes(days, hot.index, root, cache)
             self.assertTrue(data["volume_sum"].index.equals(days))
             self.assertTrue(data["volume_sum"].isna().all().all())
+            self.assertTrue(data["support_volume"].isna().all().all())
+            self.assertTrue(data["minute_close"].isna().all().all())
             self.assertEqual(audit.有分钟文件.tolist(), [True, False])
 
 
