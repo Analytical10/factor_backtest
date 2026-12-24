@@ -62,11 +62,26 @@ $env:MIN_DATA = "$HOME\Desktop\min_data\min_data_by_l2"
 & $py run.py ALL_SUPPORT --neutralize  # 全分钟净支撑量，单日信号
 ```
 
-不加 `--neutralize` 时直接评测原始因子。在 Python 中使用 `run(..., neutralize=True)` 启用联合中性化，默认值为 `False`。
+一般因子不加 `--neutralize` 时直接评测原始值。F3、F6 的中性化顺序固定，见下节。在 Python 中使用 `run(..., neutralize=True)` 启用联合中性化，默认值为 `False`。
 
 T 日在筛选池内，对因子、正总市值和行业均有效的股票做一次等权截面回归，同时控制行业虚拟变量和对数总市值。用残差计算 Rank IC 和划分十组。收益、等权基准、买卖时点保持不变，缺失数据不跨日填补。
 
 市值取 `BASIC_DATA/local_huge_table/total_mv.pickle` 的当日正总市值。行业取中信一级行业月表中的当日记录，默认使用 `Z:/jcdev_h5/zx_ind1.h5`。只有开启中性化时才需要 h5py 和该文件，可设置环境变量 `INDUSTRY_FILE` 或在 Python 中传 `industry_file` 更改路径。
+
+## 全分钟净支撑量 F3 和 F6
+
+```powershell
+& $py run.py F3 F6
+```
+
+可单独运行任一版本。两者同时运行时共享行情和分钟汇总。各版本默认在 `results/f3/`、`results/f6/` 的时间子目录下输出累计 Rank IC、十组累计超额收益、1 至 20 日平均 Rank IC 三张图。两版都固定做一次行业和对数总市值中性化，传入 `--neutralize` 也不会重复处理。
+
+沿用 `ALL_SUPPORT` 单日原值 F。设 L、H 为低于、高于分钟收盘均价的成交股数，S 为流通股本。有效换手率 T = (L + H) / S，均价附近（价差绝对值 ≤ 1e-10 元）的成交量不计入分子。有效行情全天同价时 F、T 都为零。分钟缓存增加 `effective_volume`，首次运行会重建。
+
+每天在入池且 F、T、行业和正总市值均有效的股票中计算 T 的百分位 P。百分位为平均名次除以有效股票数，从低到高排名。等权收益基准沿用原筛选池。
+
+- **F3** 仅在 F > 0 且 P > 0.8 时，将 F 乘以 `cos(π/2 × (P − 0.8) / 0.2)`。再做中性化，用残差评测。
+- **F6** 先对 F 中性化，计算残差百分位 R。若 P > 0.8，得分为 `R − 0.5 × max(R − 0.6, 0)`，否则为 R。直接用得分计算 Rank IC 和分组收益。
 
 ## 写一个新因子
 
@@ -110,7 +125,7 @@ print(r.audit[["并集", "匹配", "入池", "有效因子"]])
 | --- | --- | --- |
 | stock_adj_price | 2010-01-04 至 2026-07-06，4006 日 | open、high、low、close、preclose 为复权开、高、低、收、前收，adj_factor 为复权系数。volume 为 S_DQ_VOLUME（手），amount 为 S_DQ_AMOUNT（千元） |
 | stock_eod_price | 2013-01-04 至 2026-07-06，3277 日 | raw_close 为 S_DQ_CLOSE（元） |
-| min_data_by_l2 | 2017-01-03 至 2026-03-12，2229 日 | ts、symbol、Close、Volume（股）、Turnover（元）生成 volume_std、volume_sum、amount_sum、support_volume、minute_close |
+| min_data_by_l2 | 2017-01-03 至 2026-03-12，2229 日 | ts、symbol、Close、Volume（股）、Turnover（元）生成 volume_std、volume_sum、amount_sum、support_volume、effective_volume、minute_close |
 | hs300成分总表、zz500成分总表 | 2013-01-04 至 2026-06-30 | 日期在列，逐日去空去重取并集 |
 | return_limit_table、suspension_table | 2006-01-04 至 2026-06-29 | 1 / -1 为涨停 / 跌停，停牌表 1 为停牌 |
 | st_query、sec_new_stock_table365 | 2006-01-04 至 2026-06-30 | 1 表示 ST 或次新 |

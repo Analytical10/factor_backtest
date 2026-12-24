@@ -183,6 +183,7 @@ class MinuteTests(unittest.TestCase):
         data = pd.concat([base, inverse, flat]).sample(frac=1, random_state=8)
         stats = aggregate(pa.Table.from_pandas(data), self.day).sort_index()
         self.assertEqual(stats.support_volume.tolist(), [1900., -1900., 0.])
+        self.assertEqual(stats.effective_volume.tolist(), [2100., 2100., 0.])
         self.assertEqual(stats.minute_close.tolist(), [11., 9., 10.])
         stats["float_mv"] = [110., 90., 100.]
         np.testing.assert_allclose(all_support(stats), [.019, -.019, 0.])
@@ -198,6 +199,7 @@ class MinuteTests(unittest.TestCase):
         base.loc[238, "Close"] = 10. + 1e-9
         stats = aggregate(pa.Table.from_pandas(base), self.day)
         self.assertEqual(stats.support_volume.item(), 0.)
+        self.assertEqual(stats.effective_volume.item(), 0.)
 
     def test_grid_errors_isolated_by_stock(self):
         base = self.frame
@@ -229,6 +231,7 @@ class MinuteTests(unittest.TestCase):
             self.assertTrue(data["volume_sum"].index.equals(days))
             self.assertTrue(data["volume_sum"].isna().all().all())
             self.assertTrue(data["support_volume"].isna().all().all())
+            self.assertTrue(data["effective_volume"].isna().all().all())
             self.assertTrue(data["minute_close"].isna().all().all())
             self.assertEqual(audit.有分钟文件.tolist(), [True, False])
 

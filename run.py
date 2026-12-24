@@ -7,6 +7,7 @@ from factors import baseline
 from factors.daily import close_return
 from factors.intraday import all_support, minute_dispersion
 from market import calendar, load_market
+from support_backtest import TITLES as SUPPORT_TITLES, prepare_support, run_support
 
 # 统一使用最新分钟文件对应的信号截止日，详见 README 的因子回测约定。
 START_DATE = "2019-01-02"
@@ -46,7 +47,7 @@ def main(argv=None):
                         help="同时对市值和行业做中性化，再计算 Rank IC 和分组收益")
     args = parser.parse_args(argv)
     names = [n.strip().upper() for n in (args.names or FACTOR_NAMES)]
-    choices = [*BASELINES, *EXAMPLES]
+    choices = [*BASELINES, *EXAMPLES, *SUPPORT_TITLES]
     if not names or any(n not in choices for n in names):
         parser.error(f"因子列表为空或有未知名称 {names}，可选：{', '.join(choices)}")
     if len(set(names)) != len(names):
@@ -57,9 +58,15 @@ def main(argv=None):
     options = {"details": args.details, "neutralize": args.neutralize}
     selected = [BASELINES[n] for n in names if n in BASELINES]
     market = None
+    support = None
     for key in names:
         print(f"\n运行 {key}", flush=True)
-        if key in EXAMPLES:
+        if key in SUPPORT_TITLES:
+            # 两版都已指定唯一的中性化步骤，--neutralize 不会重复回归。
+            if support is None:
+                support = prepare_support(args.start, args.end)
+            result = run_support(key, support, details=args.details)
+        elif key in EXAMPLES:
             func, title, settings = EXAMPLES[key]
             result = run(func, args.start, args.end, name=title, **settings, **options)
         else:

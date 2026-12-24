@@ -10,7 +10,7 @@ from config import CACHE, MINUTES
 
 GRID = np.r_[565, 570:690, 780:900]
 FIELDS = ["ts", "symbol", "Close", "Volume", "Turnover"]
-VERSION = "volume-support-v2"
+VERSION = "volume-support-v3"
 
 
 def aggregate(table, day, ddof=1):
@@ -42,12 +42,13 @@ def aggregate(table, day, ddof=1):
     # 相对首价求均值，避免均价附近的舍入误差改变成交量符号。
     change = close.astype(float, copy=False) - close[:, :1]
     diff = change.mean(axis=1, keepdims=True) - change
-    net = (volume.sum(axis=1, where=diff > 1e-10)
-           - volume.sum(axis=1, where=diff < -1e-10))
+    low = volume.sum(axis=1, where=diff > 1e-10, dtype=float)
+    high = volume.sum(axis=1, where=diff < -1e-10, dtype=float)
     stats = pd.DataFrame({"volume_std": volume.std(axis=1, ddof=ddof),
                           "volume_sum": volume.sum(axis=1),
                           "amount_sum": amount[ok].sum(axis=1),
-                          "support_volume": net,
+                          "support_volume": low - high,
+                          "effective_volume": low + high,
                           "minute_close": close[:, -1]}, index=codes[complete][ok])
     return stats.reindex(codes)
 
@@ -89,5 +90,6 @@ def load_minutes(days, codes, source=MINUTES, cache=CACHE / "minutes"):
     audit = pd.DataFrame(records, index=days, columns=["有分钟文件", "命中缓存", "文件股票", "异常股票"])
     print("分钟汇总", audit.sum().to_dict(), "缺文件日数", len(days) - len(frames))
     fields = {k: pd.DataFrame({d: f[k] for d, f in frames.items()}).T.reindex(index=days, columns=codes)
-              for k in ("volume_std", "volume_sum", "amount_sum", "support_volume", "minute_close")}
+              for k in ("volume_std", "volume_sum", "amount_sum", "support_volume",
+                        "effective_volume", "minute_close")}
     return fields, audit

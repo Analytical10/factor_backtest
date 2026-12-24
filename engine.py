@@ -7,8 +7,7 @@ from evaluation import evaluate
 from market import calendar, check_axes, load_market, span
 
 
-def calculate(func, history, eligible, prices, audit, minute=False, source=MINUTES,
-              *, neutralize=False, root=BASIC, industry_file=INDUSTRY):
+def prepare_data(history, eligible, audit, minute=False, source=MINUTES):
     data = history.copy()
     days, codes = data["close"].axes
     if minute:
@@ -25,6 +24,12 @@ def calculate(func, history, eligible, prices, audit, minute=False, source=MINUT
     if "csi800_return" in data and not days.equals(data["csi800_return"].index):
         raise ValueError("中证 800 指数日期未对齐")
     check_axes(data["close"], *(v for k, v in data.items() if k != "csi800_return"))
+    return data, audit
+
+
+def calculate(func, history, eligible, prices, audit, minute=False, source=MINUTES,
+              *, neutralize=False, root=BASIC, industry_file=INDUSTRY):
+    data, audit = prepare_data(history, eligible, audit, minute, source)
     factor = func(data)
     check_axes(data["close"], factor)
     score = factor.loc[eligible.index]
