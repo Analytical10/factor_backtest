@@ -1,0 +1,5 @@
+numpy>=1.26
+pandas>=2.2
+pyarrow>=15
+matplotlib>=3.8
+h5py>=3.0
