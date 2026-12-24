@@ -75,10 +75,26 @@ class EvaluationTests(unittest.TestCase):
     def test_horizons_and_arithmetic(self):
         result = evaluate(self.x, self.ok, self.op)
         self.assertEqual(result.ic.count().tolist(), [23, 19, 4])
+        self.assertEqual(result.holding_ic.columns.tolist(), list(range(1, 21)))
+        self.assertEqual(result.holding_ic.count().tolist(), list(range(23, 3, -1)))
+        self.assertEqual(list(result.returns), [1, 5, 20])
+        pd.testing.assert_frame_equal(result.ic, result.holding_ic[[1, 5, 20]])
         np.testing.assert_allclose(result.ic.mean(), 1)
         self.assertTrue(result.excess.index.equals(self.days[2:]))
         np.testing.assert_allclose(result.excess.sum(), .023 * np.arange(-9, 10, 2))
         self.assertAlmostEqual(result.returns[5].iloc[0, 0], 1.001**5 - 1)
+
+    def test_holding_curve_fixed_next_open(self):
+        rng = np.random.default_rng(17)
+        op = self.op.copy()
+        op[:] = rng.uniform(10, 30, op.shape)
+        op.iloc[8, 0] = np.nan
+        result = evaluate(self.x, self.ok, op)
+        for h in range(1, 21):
+            returns = op.iloc[1+h] / op.iloc[1] - 1
+            paired = returns.dropna()
+            expected = self.x.iloc[0][paired.index].rank().corr(paired.rank())
+            self.assertAlmostEqual(result.holding_ic.iloc[0][h], expected)
 
     def test_benchmark_includes_missing_factor(self):
         self.x.iloc[0, -1] = np.nan
@@ -123,6 +139,8 @@ class EvaluationTests(unittest.TestCase):
         from charts import draw
         result = evaluate(self.x.iloc[:12], self.ok.iloc[:12], self.op.iloc[:12])
         self.assertEqual(result.ic.count().tolist(), [10, 6, 0])
+        self.assertEqual(result.holding_ic.count().tolist(), list(range(10, 0, -1)) + [0]*10)
+        self.assertTrue(result.holding_ic.mean().loc[11:].isna().all())
         with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
             draw(result, "测试", Path(tmp))
             self.assertEqual({p.name for p in Path(tmp).iterdir()},

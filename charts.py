@@ -73,12 +73,27 @@ def draw(result, name, folder):
         ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=1))
         save(fig, "cumulative_excess.png")
 
-        fig, ax = chart("平均 Rank IC", "信号日", ic, "中证 800 筛选池    |    各期限按有效日取算术平均（无量纲）")
-        ticks = [f"{n} 日   ·   有效 {ic[n].count()} 天" for n in ic]
-        bars = ax.bar(ticks, ic.mean(), color=IC_COLORS, width=.46)
-        ax.margins(y=.24)
-        ax.bar_label(bars, fmt="%.4f", padding=7, fontsize=13, weight="bold", color="#143554")
-        for i, n in enumerate(ic):
-            if not ic[n].count():
-                ax.annotate("无有效样本", (i, 0), xytext=(0, 8), textcoords="offset points", ha="center")
+        curve = result.holding_ic
+        means, counts = curve.mean(), curve.count()
+        fig, ax = chart("持有周期与平均 Rank IC", "信号日", curve,
+                        "中证 800 筛选池    |    T+1 开盘买入，持有 h 个交易日后开盘卖出")
+        fig.subplots_adjust(bottom=.23, top=.77, right=.975)
+        ax.set_ylabel("平均 Rank IC", color="#425972")
+        ax.set_xticks(means.index)
+        ax.set_xlim(.5, len(means) + .5)
+        ax.plot(means.index, means, color=IC_COLORS[0], lw=2.2, marker="o",
+                markersize=6, markeredgecolor="white")
+        ax.margins(y=.15)
+        # 与刻度对齐，保留每个期限的均值和有效天数。无样本时曲线断开。
+        for y, label, values in [
+            (-.19, "均值", [f"{v:.4f}" if c else "—" for v, c in zip(means, counts)]),
+            (-.30, "有效天数", counts),
+        ]:
+            ax.text(-.01, y, label, transform=ax.transAxes, ha="right", va="center",
+                    fontsize=9, color="#425972")
+            for h, value in zip(means.index, values):
+                ax.text(h, y, value, transform=ax.get_xaxis_transform(), ha="center",
+                        va="center", fontsize=8, color="#143554")
+        ax.text(-.01, -.062, "持有天数", transform=ax.transAxes, ha="right", va="center",
+                fontsize=9, color="#425972")
         save(fig, "mean_rank_ic.png")

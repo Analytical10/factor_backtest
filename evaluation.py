@@ -6,6 +6,8 @@ import pandas as pd
 
 from market import check_axes
 
+REPORT_HORIZONS = (1, 5, 20)
+
 
 @dataclass
 class Result:
@@ -16,6 +18,7 @@ class Result:
     excess: pd.DataFrame
     returns: dict
     audit: pd.DataFrame
+    holding_ic: pd.DataFrame
 
 
 def assign_groups(score):
@@ -38,12 +41,15 @@ def evaluate(factor, eligible, prices):
     buy = op.shift(-1).loc[days]
     ic, returns = {}, {}
     audit = pd.DataFrame({"有效因子": score.count(axis=1)}, index=days)
-    for n in (1, 5, 20):
+    for n in range(1, 21):
         ret = op.shift(-1-n).loc[days] / buy - 1
-        returns[n] = ret.where(np.isfinite(ret))
-        future = returns[n].where(eligible)
+        ret = ret.where(np.isfinite(ret))
+        future = ret.where(eligible)
         valid = score.notna() & future.notna()
-        audit[f"配对{n}日"] = valid.sum(axis=1)
+        # 只保留原来三个期限的全市场收益矩阵和诊断明细。
+        if n in REPORT_HORIZONS:
+            returns[n] = ret
+            audit[f"配对{n}日"] = valid.sum(axis=1)
         x = score.where(valid).rank(axis=1)
         y = future.where(valid).rank(axis=1)
         varying = x.max(axis=1).gt(x.min(axis=1)) & y.max(axis=1).gt(y.min(axis=1))
@@ -55,5 +61,6 @@ def evaluate(factor, eligible, prices):
             sell = op.index.to_series().shift(-2).loc[days]
             excess = means.sub(audit["基准"], axis=0).set_axis(pd.DatetimeIndex(sell))
             excess = excess[excess.index.notna()].dropna(how="all")
-    return Result(factor, eligible, groups, pd.DataFrame(ic).dropna(how="all"),
-                  excess, returns, audit)
+    holding_ic = pd.DataFrame(ic).dropna(how="all")
+    report_ic = holding_ic[list(REPORT_HORIZONS)].dropna(how="all")
+    return Result(factor, eligible, groups, report_ic, excess, returns, audit, holding_ic)
